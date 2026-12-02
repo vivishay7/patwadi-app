@@ -162,6 +162,10 @@ export default function ConfirmOrderScreen() {
         dimensions: dimensions || undefined,
         contents: contents || undefined,
         price_estimate: priceEstimate || undefined,
+        needsPackaging: packageInfo?.needsPackaging === true,
+        packageType: packageInfo?.packageType,
+        unit: packageInfo?.unit,
+        priority: packageInfo?.priority,
       });
       if ("error" in rpOrder) {
         Alert.alert("Payment error", rpOrder.error);
@@ -170,7 +174,7 @@ export default function ConfirmOrderScreen() {
 
       const checkout = await openRazorpayCheckout({
         keyId: razorpayKeyId,
-        amountInPaise,
+        amountInPaise: rpOrder.amountInPaise,
         name: "Patwadi",
         description: `Patwadi parcel (${corridorKey})`,
         orderId: rpOrder.razorpayOrderId,
