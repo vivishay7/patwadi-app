@@ -8,6 +8,7 @@ import { checkRateLimit, rateLimitResponse } from "../_shared/rateLimit.ts";
 const RATE_LIMIT_MAX = 10;
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const AMOUNT_TOLERANCE_PAISE = 100;
+type SupabaseClient = ReturnType<typeof createClient>;
 
 function getRequired(name: string): string {
   const v = Deno.env.get(name);
@@ -28,6 +29,49 @@ async function hmacSha256(key: string, data: string): Promise<string> {
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+async function findVerifiedOrder(
+  supabase: SupabaseClient,
+  razorpayOrderId: string,
+  razorpayPaymentId: string
+): Promise<{ id: string } | null> {
+  const { data, error } = await supabase
+    .from("orders")
+    .select("id, razorpay_payment_id")
+    .eq("razorpay_order_id", razorpayOrderId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  if (data.razorpay_payment_id !== razorpayPaymentId) return null;
+  return { id: data.id as string };
+}
+
+async function finalizeVerifiedOrder(
+  supabase: SupabaseClient,
+  params: { orderId: string; paymentSessionId: string; acceptedAt: string }
+): Promise<string | null> {
+  const { error: termsErr } = await supabase
+    .from("orders")
+    .update({ terms_accepted_at: params.acceptedAt })
+    .eq("id", params.orderId)
+    .is("terms_accepted_at", null);
+
+  if (termsErr) {
+    return termsErr.message || "Failed to record terms acceptance";
+  }
+
+  const { error: sessionErr } = await supabase
+    .from("payment_sessions")
+    .update({ used_at: new Date().toISOString() })
+    .eq("id", params.paymentSessionId)
+    .is("used_at", null);
+
+  if (sessionErr) {
+    return sessionErr.message || "Failed to mark payment session used";
+  }
+
+  return null;
 }
 
 Deno.serve(async (req) => {
@@ -85,13 +129,7 @@ Deno.serve(async (req) => {
       return corsJson({ error: "Forbidden" }, { status: 403 });
     }
     if (session.used_at) {
-      // Idempotency: already used; find the parcel by payment IDs
-      const { data: existing } = await supabase
-        .from("orders")
-        .select("id")
-        .eq("razorpay_order_id", razorpay_order_id)
-        .eq("razorpay_payment_id", razorpay_payment_id)
-        .maybeSingle();
+      const existing = await findVerifiedOrder(supabase, razorpay_order_id, razorpay_payment_id);
       if (existing?.id) return corsJson({ ok: true, parcelId: existing.id });
       return corsJson({ error: "Payment session already used" }, { status: 409 });
     }
@@ -134,6 +172,18 @@ Deno.serve(async (req) => {
       return corsJson({ error: "Payment not completed" }, { status: 402 });
     }
 
+    const acceptedAt = new Date().toISOString();
+    const existing = await findVerifiedOrder(supabase, razorpay_order_id, razorpay_payment_id);
+    if (existing?.id) {
+      const finalizeErr = await finalizeVerifiedOrder(supabase, {
+        orderId: existing.id,
+        paymentSessionId: session.id,
+        acceptedAt,
+      });
+      if (finalizeErr) return corsJson({ error: finalizeErr }, { status: 500 });
+      return corsJson({ ok: true, parcelId: existing.id });
+    }
+
     // Create parcel/order AFTER verification
     const { data: order, error: orderErr } = await supabase
       .from("orders")
@@ -149,6 +199,7 @@ Deno.serve(async (req) => {
         payment_status: "confirmed",
         razorpay_order_id,
         razorpay_payment_id,
+        terms_accepted_at: acceptedAt,
         // legacy status retained but not used as truth
         status: "pending",
       })
@@ -156,23 +207,29 @@ Deno.serve(async (req) => {
       .single();
 
     if (orderErr || !order) {
+      const existingAfterConflict = await findVerifiedOrder(
+        supabase,
+        razorpay_order_id,
+        razorpay_payment_id
+      );
+      if (existingAfterConflict?.id) {
+        const finalizeErr = await finalizeVerifiedOrder(supabase, {
+          orderId: existingAfterConflict.id,
+          paymentSessionId: session.id,
+          acceptedAt,
+        });
+        if (finalizeErr) return corsJson({ error: finalizeErr }, { status: 500 });
+        return corsJson({ ok: true, parcelId: existingAfterConflict.id });
+      }
       return corsJson({ error: orderErr?.message || "Failed to create parcel" }, { status: 500 });
     }
 
-    const acceptedAt = new Date().toISOString();
-    const { error: termsErr } = await supabase
-      .from("orders")
-      .update({ terms_accepted_at: acceptedAt })
-      .eq("id", order.id);
-
-    if (termsErr) {
-      return corsJson({ error: termsErr.message || "Failed to record terms acceptance" }, { status: 500 });
-    }
-
-    await supabase
-      .from("payment_sessions")
-      .update({ used_at: new Date().toISOString() })
-      .eq("id", session.id);
+    const finalizeErr = await finalizeVerifiedOrder(supabase, {
+      orderId: order.id,
+      paymentSessionId: session.id,
+      acceptedAt,
+    });
+    if (finalizeErr) return corsJson({ error: finalizeErr }, { status: 500 });
 
     return corsJson({ ok: true, parcelId: order.id });
   } catch (e) {
