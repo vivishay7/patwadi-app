@@ -8,6 +8,7 @@ import { useAuth } from "../context/AuthContext";
 import { updateProfile } from "../lib/api/auth";
 import { validateEmail } from "../utils/validation";
 import { tryResumeCheckoutNavigation } from "../lib/auth/navigateAfterAuth";
+import { resolvePostAuthRoute } from "../lib/auth/postAuthRoute";
 import { ScreenScrollView } from "../components/ScreenScrollView";
 import { InputField } from "../components/InputField";
 import { LoadingButton } from "../components/LoadingButton";
@@ -85,7 +86,7 @@ export default function CompleteProfileScreen() {
         if (await tryResumeCheckoutNavigation(navigation, updated)) {
           return;
         }
-        navigation.replace("Main");
+        navigation.replace(resolvePostAuthRoute(updated));
         return;
       }
 
