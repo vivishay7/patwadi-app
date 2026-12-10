@@ -210,7 +210,7 @@ export async function evaluateTrackingStopAfterHandoff(params: {
   if (!loc.ok || !loc.location) return;
 
   const { data: order } = await supabase
-    .from("orders")
+    .from("operator_order_view")
     .select("corridor_key, trip_id")
     .eq("id", params.parcelId)
     .maybeSingle();
