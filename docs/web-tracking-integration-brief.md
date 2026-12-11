@@ -272,9 +272,9 @@ GET /functions/v1/public-track-parcel?code=P262006001DC
 }
 ```
 
-Omitted from response: `customer_id`, operator IDs, Razorpay IDs, `trip_id`, full pickup/dropoff addresses, phone, email, pricing.
+Omitted from response: `customer_id`, operator IDs, Razorpay IDs, `trip_id`, full pickup/dropoff addresses, phone, email, pricing, and custody proof photos.
 
-At `delivered`, `pod_url` is a short-lived signed URL to the custody POD photo (1 h TTL) when available.
+`pod_url` is reserved for API compatibility and remains `null`; delivery proof photos stay behind authenticated in-app access.
 
 #### Errors
 
