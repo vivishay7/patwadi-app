@@ -1,9 +1,11 @@
 -- ============================================
 -- PATWADI Phase 26 — Public parcel tracking code
--- Format: P + YY + DD + MM + NNN + OO
--- Example: P262006001DC = 2026-06-20, parcel #001, Delhi→Chandigarh (D+C)
+-- Format: P + 9 random digits + OO
+-- Example: P482039174DC = random public lookup code, Delhi→Chandigarh (D+C)
 -- Run AFTER phase25_operator_agreement.sql
 -- ============================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
 ALTER TABLE orders
   ADD COLUMN IF NOT EXISTS tracking_code TEXT;
@@ -11,12 +13,6 @@ ALTER TABLE orders
 CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_tracking_code
   ON orders (tracking_code)
   WHERE tracking_code IS NOT NULL;
-
--- Daily sequence for the NNN segment (Asia/Kolkata calendar day)
-CREATE TABLE IF NOT EXISTS tracking_code_daily_seq (
-  seq_date DATE PRIMARY KEY,
-  last_seq INTEGER NOT NULL DEFAULT 0
-);
 
 -- First letter of origin + first letter of destination from corridor_key slug
 CREATE OR REPLACE FUNCTION corridor_city_initials(p_corridor_key TEXT)
@@ -45,20 +41,24 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION next_tracking_code_seq(p_date DATE)
-RETURNS INTEGER
+CREATE OR REPLACE FUNCTION random_tracking_digits()
+RETURNS TEXT
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  v_seq INTEGER;
+  v_bytes BYTEA;
+  v_random BIGINT;
 BEGIN
-  INSERT INTO tracking_code_daily_seq (seq_date, last_seq)
-  VALUES (p_date, 1)
-  ON CONFLICT (seq_date) DO UPDATE
-  SET last_seq = tracking_code_daily_seq.last_seq + 1
-  RETURNING last_seq INTO v_seq;
+  -- Use pgcrypto so paid shipments cannot be enumerated from dates and daily order counts.
+  v_bytes := extensions.gen_random_bytes(4);
+  v_random := (
+    (get_byte(v_bytes, 0)::BIGINT << 24)
+    | (get_byte(v_bytes, 1)::BIGINT << 16)
+    | (get_byte(v_bytes, 2)::BIGINT << 8)
+    | get_byte(v_bytes, 3)::BIGINT
+  ) % 1000000000;
 
-  RETURN v_seq;
+  RETURN lpad(v_random::TEXT, 9, '0');
 END;
 $$;
 
@@ -70,21 +70,23 @@ RETURNS TEXT
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  v_local_ts TIMESTAMPTZ;
-  v_date DATE;
-  v_seq INTEGER;
+  v_code TEXT;
+  v_attempts INTEGER := 0;
 BEGIN
-  v_local_ts := COALESCE(p_created_at, NOW()) AT TIME ZONE 'Asia/Kolkata';
-  v_date := v_local_ts::DATE;
-  v_seq := next_tracking_code_seq(v_date);
+  LOOP
+    v_code := 'P' || random_tracking_digits() || corridor_city_initials(p_corridor_key);
 
-  RETURN
-    'P'
-    || to_char(v_local_ts, 'YY')
-    || to_char(v_local_ts, 'DD')
-    || to_char(v_local_ts, 'MM')
-    || lpad(v_seq::TEXT, 3, '0')
-    || corridor_city_initials(p_corridor_key);
+    IF NOT EXISTS (
+      SELECT 1 FROM orders WHERE tracking_code = v_code
+    ) THEN
+      RETURN v_code;
+    END IF;
+
+    v_attempts := v_attempts + 1;
+    IF v_attempts >= 10 THEN
+      RAISE EXCEPTION 'Unable to allocate unique tracking code';
+    END IF;
+  END LOOP;
 END;
 $$;
 
@@ -109,7 +111,8 @@ CREATE TRIGGER trg_set_order_tracking_code
   FOR EACH ROW
   EXECUTE FUNCTION set_order_tracking_code();
 
--- Backfill confirmed orders (ordered by created_at so daily seq reflects history)
+-- Backfill/rotate confirmed orders so any codes created by the old predictable
+-- date + daily sequence scheme are no longer valid public bearer identifiers.
 DO $$
 DECLARE
   r RECORD;
@@ -118,7 +121,14 @@ BEGIN
     SELECT id, created_at, corridor_key
     FROM orders
     WHERE payment_status = 'confirmed'
-      AND tracking_code IS NULL
+      AND (
+        tracking_code IS NULL
+        OR (
+          tracking_code ~ '^P[0-9]{9}[A-Z]{2}$'
+          AND substr(tracking_code, 2, 6) = to_char(COALESCE(created_at, NOW()) AT TIME ZONE 'Asia/Kolkata', 'YYDDMM')
+          AND substr(tracking_code, 11, 2) = corridor_city_initials(corridor_key)
+        )
+      )
     ORDER BY created_at ASC
   LOOP
     UPDATE orders
@@ -128,5 +138,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION next_tracking_code_seq FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION next_tracking_code_seq TO service_role;
+REVOKE ALL ON FUNCTION random_tracking_digits FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION random_tracking_digits TO service_role;
