@@ -4,14 +4,67 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsJson, handleCorsPreflight } from "../_shared/cors.ts";
 import { checkRateLimit, rateLimitResponse } from "../_shared/rateLimit.ts";
+import { calculateBasePriceEstimate } from "../_shared/pricing.ts";
 
 const RATE_LIMIT_MAX = 20;
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+const MAX_CLIENT_DISCOUNT_RUPEES = 5;
+
+type CorridorRow = {
+  origin_lat: number | string;
+  origin_lng: number | string;
+  destination_lat: number | string;
+  destination_lng: number | string;
+  active: boolean;
+};
 
 function getRequired(name: string): string {
   const v = Deno.env.get(name);
   if (!v) throw new Error(`Missing env: ${name}`);
   return v;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+async function getCorridorBasePrice(
+  supabase: ReturnType<typeof createClient>,
+  corridorKey: string
+): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("corridors")
+    .select("origin_lat, origin_lng, destination_lat, destination_lng, active")
+    .eq("key", corridorKey)
+    .maybeSingle();
+
+  if (error) {
+    console.error("create-razorpay-order corridor lookup:", error);
+    throw new Error(error.message);
+  }
+
+  const corridor = data as CorridorRow | null;
+  if (!corridor?.active) return null;
+
+  const originLat = toFiniteNumber(corridor.origin_lat);
+  const originLng = toFiniteNumber(corridor.origin_lng);
+  const destinationLat = toFiniteNumber(corridor.destination_lat);
+  const destinationLng = toFiniteNumber(corridor.destination_lng);
+
+  if (
+    originLat == null ||
+    originLng == null ||
+    destinationLat == null ||
+    destinationLng == null
+  ) {
+    return null;
+  }
+
+  return calculateBasePriceEstimate(
+    { lat: originLat, lng: originLng },
+    { lat: destinationLat, lng: destinationLng }
+  );
 }
 
 Deno.serve(async (req) => {
@@ -55,12 +108,26 @@ Deno.serve(async (req) => {
     if (!corridorKey || !pickup_location || !dropoff_location) {
       return corsJson({ error: "Missing required booking/payment fields" }, { status: 400 });
     }
+    if (currency !== "INR") {
+      return corsJson({ error: "Unsupported currency" }, { status: 400 });
+    }
 
     // payment_sessions row is created below — amount must not trust client amountInPaise.
-    if (price_estimate == null || Number.isNaN(Number(price_estimate))) {
+    const submittedPriceEstimate = toFiniteNumber(price_estimate);
+    if (submittedPriceEstimate == null) {
       return corsJson({ error: "Missing price_estimate" }, { status: 400 });
     }
-    const amountInPaise = Math.round(Number(price_estimate) * 100);
+    const corridorBasePrice = await getCorridorBasePrice(supabase, corridorKey);
+    if (corridorBasePrice == null) {
+      return corsJson({ error: "Unsupported corridor" }, { status: 400 });
+    }
+
+    const minimumChargeRupees = Math.max(
+      1,
+      corridorBasePrice - MAX_CLIENT_DISCOUNT_RUPEES
+    );
+    const chargeRupees = Math.max(submittedPriceEstimate, minimumChargeRupees);
+    const amountInPaise = Math.round(chargeRupees * 100);
     if (amountInPaise < 100) {
       return corsJson({ error: "Amount below minimum" }, { status: 400 });
     }
@@ -111,7 +178,7 @@ Deno.serve(async (req) => {
         weight_kg: weight_kg ?? null,
         dimensions: dimensions ?? null,
         contents: contents ?? null,
-        price_estimate: price_estimate ?? null,
+        price_estimate: chargeRupees,
       })
       .select("id")
       .single();
@@ -120,7 +187,7 @@ Deno.serve(async (req) => {
       return corsJson({ error: sessionErr?.message || "Failed to create payment session" }, { status: 500 });
     }
 
-    return corsJson({ razorpayOrderId, paymentSessionId: session.id });
+    return corsJson({ razorpayOrderId, paymentSessionId: session.id, amountInPaise });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Unknown error";
     return corsJson({ error: msg }, { status: 500 });

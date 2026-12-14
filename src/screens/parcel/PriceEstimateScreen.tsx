@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -6,8 +7,8 @@ import { spacing, radius, typography } from "../../constants";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RootStackParamList } from "../../navigation/RootNavigator";
-import { calculatePriceEstimate } from "../../services/orderService";
-import { LocationData } from "../../types/location";
+import { fetchCorridorByKey } from "../../lib/domain/corridors";
+import { calculateBasePriceEstimate } from "../../lib/domain/pricing";
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, "PriceEstimate">;
 type RouteProps = RouteProp<RootStackParamList, "PriceEstimate">;
@@ -20,14 +21,48 @@ export default function PriceEstimateScreen() {
   const dropoff = route.params?.dropoff;
   const packageInfo = route.params?.packageInfo;
   const corridorKey = route.params?.corridorKey;
+  const [corridorBasePrice, setCorridorBasePrice] = useState<number | null>(null);
 
   // Extract data from packageInfo or fallback to route params
   const weight = packageInfo?.weight;
   const dimensions = packageInfo?.dimensions;
   const contents = packageInfo?.contents;
 
-  // Calculate base price estimate
-  const basePrice = pickup && dropoff ? calculatePriceEstimate(pickup, dropoff) : 0;
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadCorridorPrice() {
+      if (!corridorKey) {
+        setCorridorBasePrice(null);
+        return;
+      }
+
+      try {
+        const corridor = await fetchCorridorByKey(corridorKey);
+        if (cancelled) return;
+        if (!corridor?.active) {
+          setCorridorBasePrice(null);
+          return;
+        }
+
+        setCorridorBasePrice(
+          calculateBasePriceEstimate(corridor.origin, corridor.destination)
+        );
+      } catch (error) {
+        console.error("loadCorridorPrice:", error);
+        if (!cancelled) setCorridorBasePrice(null);
+      }
+    }
+
+    void loadCorridorPrice();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [corridorKey]);
+
+  // Calculate base price estimate from the active corridor row, matching checkout server logic.
+  const basePrice = corridorBasePrice ?? 0;
 
   // Add packaging charges
   const packagingCharge = packageInfo?.packagingCharge || 0;
@@ -115,7 +150,7 @@ export default function PriceEstimateScreen() {
             });
           }}
           activeOpacity={0.8}
-          disabled={finalPrice === 0 || !pickup || !dropoff}
+          disabled={finalPrice === 0 || !pickup || !dropoff || !corridorBasePrice}
         >
           <Text style={styles.nextText}>Continue to confirmation →</Text>
         </TouchableOpacity>

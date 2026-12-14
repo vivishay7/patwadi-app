@@ -170,7 +170,7 @@ export default function ConfirmOrderScreen() {
 
       const checkout = await openRazorpayCheckout({
         keyId: razorpayKeyId,
-        amountInPaise,
+        amountInPaise: rpOrder.amountInPaise,
         name: "Patwadi",
         description: `Patwadi parcel (${corridorKey})`,
         orderId: rpOrder.razorpayOrderId,

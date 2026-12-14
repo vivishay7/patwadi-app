@@ -1,6 +1,7 @@
 import { supabase } from "../lib/supabase";
 import { Order } from "../lib/db/types";
 import { LocationData } from "../types/location";
+import { calculateBasePriceEstimate } from "../lib/domain/pricing";
 
 // Type aliases
 type OrderStatus = Order["status"];
@@ -269,23 +270,7 @@ export function calculatePriceEstimate(
   dropoff: LocationData
 ): number {
   if (!pickup || !dropoff) return 0;
-
-  const R = 6371; // km
-  const dLat = ((dropoff.lat - pickup.lat) * Math.PI) / 180;
-  const dLng = ((dropoff.lng - pickup.lng) * Math.PI) / 180;
-  const lat1 = (pickup.lat * Math.PI) / 180;
-  const lat2 = (dropoff.lat * Math.PI) / 180;
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  const distanceKm = R * c;
-
-  // basic formula — refine later
-  return Math.round(40 + distanceKm * 6);
+  return calculateBasePriceEstimate(pickup, dropoff);
 }
 
 /* -----------------------------------------------------------
