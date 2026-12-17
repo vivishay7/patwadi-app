@@ -7,11 +7,17 @@ export async function createRazorpayOrder(params: {
   corridorKey: string;
   pickup_location: string;
   dropoff_location: string;
+  pickup_lat: number;
+  pickup_lng: number;
+  dropoff_lat: number;
+  dropoff_lng: number;
   weight_kg?: number;
   dimensions?: { length: number; width: number; height: number };
   contents?: string;
   price_estimate?: number;
-}): Promise<{ razorpayOrderId: string } | { error: string }> {
+  packaging_charge?: number;
+  discount?: number;
+}): Promise<{ razorpayOrderId: string; amountInPaise: number } | { error: string }> {
   const { amountInPaise, currency = "INR" } = params;
   const { data, error } = await supabase.functions.invoke("create-razorpay-order", {
     body: { ...params, amountInPaise, currency },
@@ -19,7 +25,10 @@ export async function createRazorpayOrder(params: {
 
   if (error) return { error: error.message };
   if (!data?.razorpayOrderId) return { error: data?.error || "Failed to create payment order" };
-  return { razorpayOrderId: data.razorpayOrderId as string };
+  return {
+    razorpayOrderId: data.razorpayOrderId as string,
+    amountInPaise: Number(data.amountInPaise ?? amountInPaise),
+  };
 }
 
 export async function openRazorpayCheckout(params: {
