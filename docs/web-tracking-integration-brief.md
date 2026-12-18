@@ -267,14 +267,11 @@ GET /functions/v1/public-track-parcel?code=P262006001DC
     "motif": "India Gate arch · red sandstone domes"
   },
   "blocked_exception": false,
-  "blocked_message": null,
-  "pod_url": null
+  "blocked_message": null
 }
 ```
 
-Omitted from response: `customer_id`, operator IDs, Razorpay IDs, `trip_id`, full pickup/dropoff addresses, phone, email, pricing.
-
-At `delivered`, `pod_url` is a short-lived signed URL to the custody POD photo (1 h TTL) when available.
+Omitted from response: `customer_id`, operator IDs, Razorpay IDs, `trip_id`, full pickup/dropoff addresses, phone, email, pricing, and custody proof media. Proof-of-delivery photos stay behind authenticated app/admin flows and are not exposed through public tracking.
 
 #### Errors
 
