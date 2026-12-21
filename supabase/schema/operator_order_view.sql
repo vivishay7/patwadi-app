@@ -4,7 +4,9 @@
 -- matches lmp_pickup_id, linehaul_id, or lmp_delivery_id.
 -- security_invoker: underlying orders RLS applies to the querying user.
 -- Row scoping: orders policy + view WHERE (same predicate); security_barrier
--- prevents leaky-function pushdown. Column allowlist stays on this view (§14).
+-- prevents leaky-function pushdown. Operator assignment ids are included so the
+-- app can decide which assigned operator may perform the next custody handoff
+-- without exposing customer_id or payment provider fields.
 -- Run AFTER mvp_custody.sql and phase2_trips.sql
 -- ============================================
 
@@ -27,7 +29,10 @@ SELECT
   trip_id,
   recovery_of_trip_id,
   recovered_by_trip_id,
-  created_at
+  created_at,
+  lmp_pickup_id,
+  linehaul_id,
+  lmp_delivery_id
 FROM orders
 WHERE auth.uid() IN (lmp_pickup_id, linehaul_id, lmp_delivery_id);
 -- Excluded by design (v6 §14): customer_id, price_estimate,
