@@ -321,13 +321,6 @@ export function deriveTrackingCityName(params: {
   }
 }
 
-export function getDeliveryProofPath(events: CustodyEventRow[]): string | null {
-  const delivered =
-    hasEvent(events, "lmp", "customer") ?? hasEvent(events, "linehaul", "customer");
-  if (!delivered || delivered.proof_type !== "photo") return null;
-  return delivered.proof_value || null;
-}
-
 export function resolveSceneMotif(cityName: string): {
   display_city: string;
   motif: string;
