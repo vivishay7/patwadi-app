@@ -158,19 +158,26 @@ export default function ConfirmOrderScreen() {
         corridorKey,
         pickup_location: pickup.address,
         dropoff_location: dropoff.address,
+        pickup_lat: pickup.lat,
+        pickup_lng: pickup.lng,
+        dropoff_lat: dropoff.lat,
+        dropoff_lng: dropoff.lng,
         weight_kg: weight ? Number(weight) : undefined,
         dimensions: dimensions || undefined,
         contents: contents || undefined,
         price_estimate: priceEstimate || undefined,
+        packaging_charge: packagingCharge,
+        discount,
       });
       if ("error" in rpOrder) {
         Alert.alert("Payment error", rpOrder.error);
         return;
       }
 
+      const checkoutAmountInPaise = rpOrder.amountInPaise;
       const checkout = await openRazorpayCheckout({
         keyId: razorpayKeyId,
-        amountInPaise,
+        amountInPaise: checkoutAmountInPaise,
         name: "Patwadi",
         description: `Patwadi parcel (${corridorKey})`,
         orderId: rpOrder.razorpayOrderId,
