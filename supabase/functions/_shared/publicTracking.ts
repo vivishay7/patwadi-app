@@ -187,7 +187,7 @@ function inferCorridorCityFromText(text: string): string {
   return "";
 }
 
-function extractCityFromAddress(address: string): string {
+function extractCityFromAddress(address: string): string | null {
   const inferred = inferCorridorCityFromText(address);
   if (inferred) {
     return CITY_SLUG_TO_NAME[inferred] ?? titleCaseSlug(inferred);
@@ -198,9 +198,7 @@ function extractCityFromAddress(address: string): string {
     if (lower.includes(city.toLowerCase())) return city;
   }
 
-  const firstSegment = address.split(",")[0]?.trim();
-  if (!firstSegment) return "Delhi";
-  return titleCaseSlug(firstSegment);
+  return null;
 }
 
 function parseCorridorOrigin(corridorKey?: string | null): string {
@@ -305,19 +303,22 @@ export function deriveTrackingCityName(params: {
 }): string {
   const pickup = extractCityFromAddress(params.pickupLocation);
   const dropoff = extractCityFromAddress(params.dropoffLocation);
+  const corridor = parseCorridorCities(params.corridorKey);
+  const origin = pickup || corridor.origin_city;
+  const destination = dropoff || corridor.destination_city;
 
   switch (params.parcelState) {
     case "created":
     case "pickup_confirmed":
-      return pickup || dropoff || "Delhi";
+      return origin || destination || "Delhi";
     case "in_transit":
-      return pickup || parseCorridorOrigin(params.corridorKey) || dropoff || "Delhi";
+      return origin || parseCorridorOrigin(params.corridorKey) || destination || "Delhi";
     case "out_for_delivery":
     case "delivered":
     case "blocked_exception":
-      return dropoff || pickup || "Delhi";
+      return destination || origin || "Delhi";
     default:
-      return pickup || dropoff || "Delhi";
+      return origin || destination || "Delhi";
   }
 }
 
