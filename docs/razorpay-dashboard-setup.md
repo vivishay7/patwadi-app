@@ -109,6 +109,7 @@ Fill in when you have the list from Razorpay support/onboarding:
 | `supabase/functions/verify-razorpay-payment/index.ts` | Post-checkout verification |
 | `supabase/functions/create-razorpay-order/index.ts` | Pre-checkout order creation |
 | `supabase/schema/phase21_dispute_status.sql` | `orders.dispute_status` column |
+| `supabase/schema/phase28_payment_idempotency.sql` | Unique Razorpay order idempotency guard |
 
 ---
 

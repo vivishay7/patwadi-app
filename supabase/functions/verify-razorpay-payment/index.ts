@@ -30,6 +30,46 @@ async function hmacSha256(key: string, data: string): Promise<string> {
     .join("");
 }
 
+async function findExistingOrderId(
+  supabase: ReturnType<typeof createClient>,
+  razorpayOrderId: string,
+  razorpayPaymentId?: string
+): Promise<string | null> {
+  const { data, error } = razorpayPaymentId
+    ? await supabase
+        .from("orders")
+        .select("id")
+        .eq("razorpay_order_id", razorpayOrderId)
+        .eq("razorpay_payment_id", razorpayPaymentId)
+        .maybeSingle()
+    : await supabase
+        .from("orders")
+        .select("id")
+        .eq("razorpay_order_id", razorpayOrderId)
+        .maybeSingle();
+
+  if (error) {
+    console.error("findExistingOrderId:", error);
+    return null;
+  }
+  return data?.id ?? null;
+}
+
+async function markPaymentSessionUsed(
+  supabase: ReturnType<typeof createClient>,
+  sessionId: string
+): Promise<void> {
+  const { error } = await supabase
+    .from("payment_sessions")
+    .update({ used_at: new Date().toISOString() })
+    .eq("id", sessionId)
+    .is("used_at", null);
+
+  if (error) {
+    console.error("markPaymentSessionUsed:", error);
+  }
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
@@ -86,13 +126,12 @@ Deno.serve(async (req) => {
     }
     if (session.used_at) {
       // Idempotency: already used; find the parcel by payment IDs
-      const { data: existing } = await supabase
-        .from("orders")
-        .select("id")
-        .eq("razorpay_order_id", razorpay_order_id)
-        .eq("razorpay_payment_id", razorpay_payment_id)
-        .maybeSingle();
-      if (existing?.id) return corsJson({ ok: true, parcelId: existing.id });
+      const existingOrderId = await findExistingOrderId(
+        supabase,
+        razorpay_order_id,
+        razorpay_payment_id
+      );
+      if (existingOrderId) return corsJson({ ok: true, parcelId: existingOrderId });
       return corsJson({ error: "Payment session already used" }, { status: 409 });
     }
 
@@ -134,6 +173,16 @@ Deno.serve(async (req) => {
       return corsJson({ error: "Payment not completed" }, { status: 402 });
     }
 
+    const existingOrderId = await findExistingOrderId(
+      supabase,
+      razorpay_order_id,
+      razorpay_payment_id
+    );
+    if (existingOrderId) {
+      await markPaymentSessionUsed(supabase, session.id);
+      return corsJson({ ok: true, parcelId: existingOrderId });
+    }
+
     // Create parcel/order AFTER verification
     const { data: order, error: orderErr } = await supabase
       .from("orders")
@@ -156,6 +205,15 @@ Deno.serve(async (req) => {
       .single();
 
     if (orderErr || !order) {
+      const existingAfterConflict = await findExistingOrderId(
+        supabase,
+        razorpay_order_id,
+        razorpay_payment_id
+      );
+      if (existingAfterConflict) {
+        await markPaymentSessionUsed(supabase, session.id);
+        return corsJson({ ok: true, parcelId: existingAfterConflict });
+      }
       return corsJson({ error: orderErr?.message || "Failed to create parcel" }, { status: 500 });
     }
 
@@ -169,10 +227,7 @@ Deno.serve(async (req) => {
       return corsJson({ error: termsErr.message || "Failed to record terms acceptance" }, { status: 500 });
     }
 
-    await supabase
-      .from("payment_sessions")
-      .update({ used_at: new Date().toISOString() })
-      .eq("id", session.id);
+    await markPaymentSessionUsed(supabase, session.id);
 
     return corsJson({ ok: true, parcelId: order.id });
   } catch (e) {
