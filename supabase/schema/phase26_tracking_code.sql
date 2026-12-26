@@ -1,7 +1,7 @@
 -- ============================================
 -- PATWADI Phase 26 — Public parcel tracking code
--- Format: P + YY + DD + MM + NNN + OO
--- Example: P262006001DC = 2026-06-20, parcel #001, Delhi→Chandigarh (D+C)
+-- Format: P + 15 uppercase alphanumeric characters.
+-- Example: PZ4F8A9C2D1B7E6F
 -- Run AFTER phase25_operator_agreement.sql
 -- ============================================
 
@@ -12,56 +12,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_tracking_code
   ON orders (tracking_code)
   WHERE tracking_code IS NOT NULL;
 
--- Daily sequence for the NNN segment (Asia/Kolkata calendar day)
-CREATE TABLE IF NOT EXISTS tracking_code_daily_seq (
-  seq_date DATE PRIMARY KEY,
-  last_seq INTEGER NOT NULL DEFAULT 0
-);
-
--- First letter of origin + first letter of destination from corridor_key slug
-CREATE OR REPLACE FUNCTION corridor_city_initials(p_corridor_key TEXT)
-RETURNS TEXT
-LANGUAGE plpgsql
-IMMUTABLE
-AS $$
-DECLARE
-  normalized TEXT;
-  origin_slug TEXT;
-  dest_slug TEXT;
-BEGIN
-  IF p_corridor_key IS NULL OR btrim(p_corridor_key) = '' THEN
-    RETURN 'XX';
-  END IF;
-
-  normalized := lower(regexp_replace(btrim(p_corridor_key), '-', '_', 'g'));
-  origin_slug := split_part(normalized, '_', 1);
-  dest_slug := split_part(normalized, '_', 2);
-
-  IF dest_slug = '' OR dest_slug IS NULL THEN
-    dest_slug := origin_slug;
-  END IF;
-
-  RETURN upper(left(origin_slug, 1)) || upper(left(dest_slug, 1));
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION next_tracking_code_seq(p_date DATE)
-RETURNS INTEGER
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  v_seq INTEGER;
-BEGIN
-  INSERT INTO tracking_code_daily_seq (seq_date, last_seq)
-  VALUES (p_date, 1)
-  ON CONFLICT (seq_date) DO UPDATE
-  SET last_seq = tracking_code_daily_seq.last_seq + 1
-  RETURNING last_seq INTO v_seq;
-
-  RETURN v_seq;
-END;
-$$;
-
 CREATE OR REPLACE FUNCTION generate_tracking_code(
   p_created_at TIMESTAMPTZ,
   p_corridor_key TEXT
@@ -70,21 +20,24 @@ RETURNS TEXT
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  v_local_ts TIMESTAMPTZ;
-  v_date DATE;
-  v_seq INTEGER;
+  v_candidate TEXT;
+  v_attempt INTEGER;
 BEGIN
-  v_local_ts := COALESCE(p_created_at, NOW()) AT TIME ZONE 'Asia/Kolkata';
-  v_date := v_local_ts::DATE;
-  v_seq := next_tracking_code_seq(v_date);
+  -- Public tracking codes are bearer tokens; keep them unguessable.
+  FOR v_attempt IN 1..20 LOOP
+    v_candidate :=
+      'P'
+      || substr('ABCDEFGHJKLMNPQRSTUVWXYZ', 1 + floor(random() * 24)::INTEGER, 1)
+      || upper(substr(replace(gen_random_uuid()::TEXT, '-', ''), 1, 14));
 
-  RETURN
-    'P'
-    || to_char(v_local_ts, 'YY')
-    || to_char(v_local_ts, 'DD')
-    || to_char(v_local_ts, 'MM')
-    || lpad(v_seq::TEXT, 3, '0')
-    || corridor_city_initials(p_corridor_key);
+    IF NOT EXISTS (
+      SELECT 1 FROM orders WHERE tracking_code = v_candidate
+    ) THEN
+      RETURN v_candidate;
+    END IF;
+  END LOOP;
+
+  RAISE EXCEPTION 'Unable to generate unique tracking code';
 END;
 $$;
 
@@ -128,5 +81,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION next_tracking_code_seq FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION next_tracking_code_seq TO service_role;
+REVOKE ALL ON FUNCTION generate_tracking_code FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION generate_tracking_code TO service_role;

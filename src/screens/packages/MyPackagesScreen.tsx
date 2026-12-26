@@ -181,7 +181,7 @@ export default function MyPackagesScreen() {
     <View style={styles.trackingSection}>
       <Text style={styles.trackingTitle}>Track a Package</Text>
       <Text style={styles.trackingSubtitle}>
-        Enter your tracking code (e.g. P262006001DC) or order ID
+        Enter your tracking code (e.g. PZ4F8A9C2D1B7E6F) or order ID
       </Text>
       <View style={styles.trackingInputContainer}>
         <TextInput
