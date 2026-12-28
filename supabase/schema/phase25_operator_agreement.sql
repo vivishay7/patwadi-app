@@ -27,7 +27,8 @@ BEGIN
     IF NEW.is_available IS DISTINCT FROM OLD.is_available THEN
       RAISE EXCEPTION 'Cannot change is_available';
     END IF;
-    IF NEW.operator_agreement_accepted_at IS DISTINCT FROM OLD.operator_agreement_accepted_at THEN
+    IF NEW.operator_agreement_accepted_at IS DISTINCT FROM OLD.operator_agreement_accepted_at
+      AND current_setting('app.accepting_operator_agreement', true) IS DISTINCT FROM 'true' THEN
       RAISE EXCEPTION 'Cannot change operator_agreement_accepted_at directly';
     END IF;
   END IF;
@@ -44,6 +45,10 @@ AS $$
 DECLARE
   v_accepted_at TIMESTAMPTZ;
 BEGIN
+  -- The profile update trigger blocks client-side edits to this column; set a
+  -- transaction-local guard so only this RPC can stamp server-side acceptance.
+  PERFORM set_config('app.accepting_operator_agreement', 'true', true);
+
   UPDATE profiles
   SET
     operator_agreement_accepted_at = NOW(),
