@@ -52,6 +52,7 @@ Deno.serve(async (req) => {
     }
 
     const devOrderId = `dev_skip_${crypto.randomUUID()}`;
+    const devPaymentId = `dev_skip_${crypto.randomUUID()}`;
 
     const { data: order, error: orderErr } = await supabase
       .from("orders")
@@ -66,7 +67,8 @@ Deno.serve(async (req) => {
         corridor_key: corridorKey,
         payment_status: "confirmed",
         razorpay_order_id: devOrderId,
-        razorpay_payment_id: "dev_skip",
+        razorpay_payment_id: devPaymentId,
+        terms_accepted_at: new Date().toISOString(),
         status: "pending",
       })
       .select("id")
