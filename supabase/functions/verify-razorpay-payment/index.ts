@@ -84,17 +84,6 @@ Deno.serve(async (req) => {
     if (session.user_id !== user.id) {
       return corsJson({ error: "Forbidden" }, { status: 403 });
     }
-    if (session.used_at) {
-      // Idempotency: already used; find the parcel by payment IDs
-      const { data: existing } = await supabase
-        .from("orders")
-        .select("id")
-        .eq("razorpay_order_id", razorpay_order_id)
-        .eq("razorpay_payment_id", razorpay_payment_id)
-        .maybeSingle();
-      if (existing?.id) return corsJson({ ok: true, parcelId: existing.id });
-      return corsJson({ error: "Payment session already used" }, { status: 409 });
-    }
 
     const payload = `${razorpay_order_id}|${razorpay_payment_id}`;
     const expected = await hmacSha256(razorpayKeySecret, payload);
@@ -130,51 +119,28 @@ Deno.serve(async (req) => {
     if (rpPay.order_id !== razorpay_order_id) {
       return corsJson({ error: "Payment order mismatch" }, { status: 400 });
     }
-    if (rpPay.status !== "captured" && rpPay.status !== "authorized") {
+    if (rpPay.status !== "captured") {
       return corsJson({ error: "Payment not completed" }, { status: 402 });
     }
 
-    // Create parcel/order AFTER verification
-    const { data: order, error: orderErr } = await supabase
-      .from("orders")
-      .insert({
-        customer_id: user.id,
-        pickup_location: session.pickup_location,
-        dropoff_location: session.dropoff_location,
-        weight_kg: session.weight_kg,
-        dimensions: session.dimensions,
-        contents: session.contents,
-        price_estimate: session.price_estimate,
-        corridor_key: session.corridor_key,
-        payment_status: "confirmed",
-        razorpay_order_id,
-        razorpay_payment_id,
-        // legacy status retained but not used as truth
-        status: "pending",
-      })
-      .select("id")
-      .single();
+    const { data: parcelId, error: confirmErr } = await supabase.rpc("confirm_razorpay_order", {
+      p_session_id: session.id,
+      p_user_id: user.id,
+      p_razorpay_order_id: razorpay_order_id,
+      p_razorpay_payment_id: razorpay_payment_id,
+      p_terms_accepted_at: new Date().toISOString(),
+    });
 
-    if (orderErr || !order) {
-      return corsJson({ error: orderErr?.message || "Failed to create parcel" }, { status: 500 });
+    if (confirmErr || !parcelId) {
+      const message = confirmErr?.message || "Failed to create parcel";
+      let status = 500;
+      if (confirmErr?.code === "42501") status = 403;
+      else if (confirmErr?.code === "P0002") status = 404;
+      else if (message.includes("already used")) status = 409;
+      return corsJson({ error: message }, { status });
     }
 
-    const acceptedAt = new Date().toISOString();
-    const { error: termsErr } = await supabase
-      .from("orders")
-      .update({ terms_accepted_at: acceptedAt })
-      .eq("id", order.id);
-
-    if (termsErr) {
-      return corsJson({ error: termsErr.message || "Failed to record terms acceptance" }, { status: 500 });
-    }
-
-    await supabase
-      .from("payment_sessions")
-      .update({ used_at: new Date().toISOString() })
-      .eq("id", session.id);
-
-    return corsJson({ ok: true, parcelId: order.id });
+    return corsJson({ ok: true, parcelId });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Unknown error";
     return corsJson({ error: msg }, { status: 500 });
