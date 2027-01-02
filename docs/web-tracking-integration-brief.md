@@ -274,7 +274,7 @@ GET /functions/v1/public-track-parcel?code=P262006001DC
 
 Omitted from response: `customer_id`, operator IDs, Razorpay IDs, `trip_id`, full pickup/dropoff addresses, phone, email, pricing.
 
-At `delivered`, `pod_url` is a short-lived signed URL to the custody POD photo (1 h TTL) when available.
+Proof-of-delivery photos are intentionally not exposed by this public endpoint; `pod_url` is always `null`. Use authenticated in-app/admin flows for POD access.
 
 #### Errors
 
@@ -348,7 +348,7 @@ Supabase anon clients cannot pass custom headers easily; Option A is simpler and
 4. Render 5-stage timeline matching `CUSTOMER_STATUS_LABELS`.
 5. Render window scenery via `resolveSceneForCity` + time-of-day.
 6. Show route card (pickup/dropoff/corridor).
-7. At `delivered`, show POD if edge function returns signed URL.
+7. At `delivered`, show the delivered state only; POD photos are not available from the public endpoint.
 8. WhatsApp support link optional (mirror `SupportSheet` context with stage label + tracking code).
 
 ---
